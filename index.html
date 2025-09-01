@@ -1,0 +1,1369 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>360° Scenario Builder - Enhanced</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { 
+            font-family: 'Segoe UI', sans-serif; 
+            background: linear-gradient(135deg, #0f0f23 0%, #1a1a2e 50%, #16213e 100%);
+            color: #fff; 
+            height: 100vh;
+            overflow: hidden;
+        }
+        
+        .main-container { display: flex; height: 100vh; }
+        
+        .sidebar {
+            width: 340px;
+            background: rgba(255,255,255,0.05);
+            backdrop-filter: blur(10px);
+            border-right: 1px solid rgba(255,255,255,0.1);
+            padding: 20px;
+            overflow-y: auto;
+        }
+        
+        .canvas-container { flex: 1; position: relative; overflow: hidden; }
+        
+        .flow-canvas {
+            width: 100%;
+            height: 100%;
+            position: relative;
+            background: 
+                radial-gradient(circle at 25% 25%, rgba(120, 119, 198, 0.1) 0%, transparent 50%),
+                radial-gradient(circle at 75% 75%, rgba(255, 119, 198, 0.1) 0%, transparent 50%);
+            cursor: grab;
+        }
+        
+        .flow-canvas.dragging { cursor: grabbing; }
+        
+        .grid-overlay {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%; opacity: 0.1;
+            background-image: 
+                linear-gradient(rgba(255,255,255,0.1) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(255,255,255,0.1) 1px, transparent 1px);
+            background-size: 50px 50px; pointer-events: none;
+        }
+        
+        .flow-node {
+            position: absolute; min-width: 200px; min-height: 140px;
+            background: linear-gradient(145deg, rgba(255,255,255,0.1), rgba(255,255,255,0.05));
+            border: 2px solid rgba(255,255,255,0.2); border-radius: 16px; padding: 16px;
+            cursor: move; backdrop-filter: blur(10px); transition: all 0.3s ease;
+            box-shadow: 0 8px 32px rgba(0,0,0,0.3);
+        }
+        
+        .flow-node:hover {
+            border-color: rgba(120, 119, 198, 0.8);
+            box-shadow: 0 12px 40px rgba(120, 119, 198, 0.2);
+            transform: translateY(-2px);
+        }
+        
+        .flow-node.selected {
+            border-color: #7877c6;
+            box-shadow: 0 0 0 3px rgba(120, 119, 198, 0.3);
+        }
+        
+        .flow-node.video-node { border-color: rgba(76, 175, 80, 0.6); }
+        .flow-node.choice-node { border-color: rgba(255, 193, 7, 0.6); }
+        .flow-node.end-node { border-color: rgba(244, 67, 54, 0.6); }
+        
+        .node-header {
+            display: flex; align-items: center; margin-bottom: 12px;
+            justify-content: space-between;
+        }
+        
+        .node-icon { font-size: 24px; margin-right: 8px; }
+        .node-title { font-weight: bold; font-size: 14px; color: #fff; }
+        .node-id { font-size: 10px; color: rgba(255,255,255,0.5); }
+        
+        .node-content {
+            font-size: 12px; color: rgba(255,255,255,0.8); line-height: 1.4;
+            margin-bottom: 8px;
+        }
+        
+        .cue-points {
+            margin-top: 8px; font-size: 11px;
+        }
+        
+        .cue-point {
+            background: rgba(255, 193, 7, 0.2); padding: 6px 8px; margin: 2px 0;
+            border-radius: 4px; display: flex; justify-content: space-between;
+            align-items: center;
+        }
+        
+        .cue-point.linked { background: rgba(76, 175, 80, 0.2); }
+        .cue-point.unlinked { background: rgba(244, 67, 54, 0.2); }
+        
+        .cue-link-btn {
+            background: rgba(120, 119, 198, 0.5); border: none; color: white;
+            padding: 2px 6px; border-radius: 3px; font-size: 10px;
+            cursor: pointer; margin-left: 4px;
+        }
+        
+        .connection-point {
+            position: absolute; width: 12px; height: 12px;
+            background: #7877c6; border-radius: 50%; border: 2px solid #fff;
+            cursor: pointer; transition: all 0.3s ease;
+        }
+        
+        .connection-point:hover {
+            width: 16px; height: 16px; margin: -2px; background: #ff77c6;
+        }
+        
+        .connection-point.output { right: -6px; top: 50%; transform: translateY(-50%); }
+        .connection-point.input { left: -6px; top: 50%; transform: translateY(-50%); }
+        .connection-point.disabled { opacity: 0.3; cursor: not-allowed; }
+        
+        .connection-line {
+            position: absolute; pointer-events: none; z-index: 1;
+        }
+        
+        .connection-path {
+            fill: none; stroke: rgba(120, 119, 198, 0.6); stroke-width: 3;
+            filter: drop-shadow(0 0 6px rgba(120, 119, 198, 0.3));
+        }
+        
+        .connection-label {
+            position: absolute; background: rgba(0,0,0,0.8); color: white;
+            padding: 4px 8px; border-radius: 12px; font-size: 11px;
+            pointer-events: none; z-index: 2;
+        }
+        
+        .add-node-btn {
+            position: absolute; bottom: 30px; right: 30px;
+            width: 60px; height: 60px; border-radius: 50%;
+            background: linear-gradient(145deg, #7877c6, #6366b5);
+            border: none; color: white; font-size: 24px; cursor: pointer;
+            box-shadow: 0 8px 32px rgba(120, 119, 198, 0.4);
+            transition: all 0.3s ease;
+        }
+        
+        .add-node-btn:hover {
+            transform: scale(1.1);
+            box-shadow: 0 12px 40px rgba(120, 119, 198, 0.6);
+        }
+        
+        .sidebar h2 { color: #7877c6; margin-bottom: 20px; font-size: 18px; }
+        .sidebar h3 { color: #fff; margin: 20px 0 10px 0; font-size: 14px; }
+        
+        .property-group {
+            background: rgba(255,255,255,0.05); border-radius: 8px;
+            padding: 15px; margin-bottom: 15px;
+        }
+        
+        .property-group label {
+            display: block; margin-bottom: 8px; font-size: 12px;
+            color: rgba(255,255,255,0.8);
+        }
+        
+        .property-group input, .property-group textarea, .property-group select {
+            width: 100%; background: rgba(255,255,255,0.1);
+            border: 1px solid rgba(255,255,255,0.2); border-radius: 6px;
+            padding: 8px; color: #fff; font-size: 12px;
+        }
+        
+        .property-group input:focus, .property-group textarea:focus, .property-group select:focus {
+            border-color: #7877c6; outline: none;
+            box-shadow: 0 0 0 2px rgba(120, 119, 198, 0.2);
+        }
+        
+        .toolbar { display: flex; gap: 10px; margin-bottom: 20px; flex-wrap: wrap; }
+        
+        .tool-btn {
+            background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.2);
+            border-radius: 6px; padding: 8px 12px; color: #fff; cursor: pointer;
+            font-size: 12px; transition: all 0.3s ease;
+        }
+        
+        .tool-btn:hover {
+            background: rgba(120, 119, 198, 0.3); border-color: #7877c6;
+        }
+        
+        .tool-btn.active { background: #7877c6; border-color: #7877c6; }
+        
+        .tool-btn:disabled {
+            opacity: 0.5; cursor: not-allowed;
+            background: rgba(244, 67, 54, 0.2); border-color: rgba(244, 67, 54, 0.5);
+        }
+        
+        .node-list { max-height: 200px; overflow-y: auto; }
+        
+        .node-list-item {
+            background: rgba(255,255,255,0.05); border-radius: 6px;
+            padding: 8px; margin-bottom: 8px; cursor: pointer;
+            font-size: 12px; transition: all 0.3s ease;
+        }
+        
+        .node-list-item:hover { background: rgba(120, 119, 198, 0.2); }
+        .node-list-item.selected { background: rgba(120, 119, 198, 0.4); }
+        
+        .validation-modal {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.8); display: none; align-items: center;
+            justify-content: center; z-index: 1000;
+        }
+        
+        .validation-content {
+            background: #1a1a2e; border-radius: 16px; padding: 30px;
+            max-width: 600px; max-height: 80vh; overflow-y: auto;
+        }
+        
+        .validation-error {
+            background: rgba(244, 67, 54, 0.2); border: 1px solid rgba(244, 67, 54, 0.5);
+            padding: 12px; margin: 8px 0; border-radius: 8px; font-size: 12px;
+        }
+        
+        .error-actions { margin-top: 8px; }
+        
+        .add-menu {
+            position: absolute; bottom: 100px; right: 30px;
+            background: rgba(26, 26, 46, 0.95); border-radius: 12px;
+            padding: 15px; display: none; backdrop-filter: blur(10px);
+            border: 1px solid rgba(255,255,255,0.1);
+        }
+        
+        .inline-form { display: flex; gap: 8px; margin-top: 8px; align-items: center; }
+        .inline-form input { flex: 1; padding: 4px; font-size: 11px; }
+        .inline-form button { padding: 4px 8px; font-size: 11px; }
+        
+        .cue-management {
+            background: rgba(255,193,7,0.1); border-radius: 6px; padding: 10px; margin: 8px 0;
+        }
+        
+        .cue-item {
+            display: flex; align-items: center; justify-content: space-between;
+            background: rgba(255,255,255,0.05); padding: 8px; margin: 4px 0; border-radius: 4px;
+        }
+        
+        .asset-management {
+            background: rgba(76,175,80,0.1); border-radius: 6px; padding: 10px; margin: 8px 0;
+        }
+    </style>
+</head>
+<body>
+    <div class="main-container">
+        <div class="sidebar">
+            <h2>🎬 360° Scenario Builder</h2>
+            
+            <div class="toolbar">
+                <button class="tool-btn active" data-tool="select">✋ Select</button>
+                <button class="tool-btn" data-tool="connect">🔗 Connect</button>
+            </div>
+            
+            <div class="property-group">
+                <h3>Project Settings</h3>
+                <label>Project Title:</label>
+                <input type="text" id="project-title" value="My Scenario" onchange="updateProjectTitle(this.value)">
+                <label>Start Node:</label>
+                <select id="start-node-select" onchange="updateStartNode(this.value)">
+                    <option value="">Select start node...</option>
+                </select>
+            </div>
+            
+            <div class="property-group">
+                <h3>Add Nodes</h3>
+                <button class="tool-btn" onclick="addVideoNode()" style="width: 100%; margin-bottom: 8px;">🎥 Video Node</button>
+                <button class="tool-btn" onclick="addChoiceNode()" style="width: 100%; margin-bottom: 8px;">❓ Choice Node</button>
+                <button class="tool-btn" onclick="addEndNode()" style="width: 100%;">🏁 End Node</button>
+            </div>
+            
+            <div class="property-group">
+                <h3>Asset Manager</h3>
+                <div class="asset-management">
+                    <div id="asset-list"></div>
+                    <button class="tool-btn" onclick="addAsset()" style="width: 100%; margin-top: 8px;">+ Add Asset</button>
+                </div>
+            </div>
+            
+            <div class="property-group">
+                <h3>Node Properties</h3>
+                <div id="node-properties">
+                    <p style="color: rgba(255,255,255,0.5); font-size: 12px;">Select a node to edit properties</p>
+                </div>
+            </div>
+            
+            <div class="property-group">
+                <h3>Flow Overview</h3>
+                <div class="node-list" id="node-list"></div>
+            </div>
+            
+            <div class="property-group">
+                <h3>Project Actions</h3>
+                <button class="tool-btn" onclick="saveProject()" style="width: 100%; margin-bottom: 8px;">💾 Save Project</button>
+                <button class="tool-btn" onclick="loadProject()" style="width: 100%; margin-bottom: 8px;">📁 Load Project</button>
+                <button class="tool-btn" onclick="validateAndExport()" id="export-btn" style="width: 100%; margin-bottom: 8px;">📦 Export ZIP</button>
+                <button class="tool-btn" onclick="debugProject()" style="width: 100%;">🔍 Debug Info</button>
+            </div>
+        </div>
+        
+        <div class="canvas-container">
+            <div class="flow-canvas" id="flowCanvas">
+                <div class="grid-overlay"></div>
+            </div>
+            <button class="add-node-btn" onclick="toggleAddMenu()">+</button>
+            
+            <div class="add-menu" id="addMenu">
+                <button class="tool-btn" onclick="addVideoNode(); hideAddMenu();" style="width: 100%; margin-bottom: 8px;">🎥 Video</button>
+                <button class="tool-btn" onclick="addChoiceNode(); hideAddMenu();" style="width: 100%; margin-bottom: 8px;">❓ Choice</button>
+                <button class="tool-btn" onclick="addEndNode(); hideAddMenu();" style="width: 100%;">🏁 End</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Validation Modal -->
+    <div class="validation-modal" id="validationModal">
+        <div class="validation-content">
+            <h2 style="color: #f44336; margin-bottom: 20px;">⚠️ Validation Errors</h2>
+            <div id="validation-errors"></div>
+            <div style="text-align: center; margin-top: 20px;">
+                <button class="tool-btn" onclick="closeValidationModal()">Close</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Hidden file input for loading projects -->
+    <input type="file" id="project-loader" accept=".flow" style="display: none;" onchange="handleProjectLoad(event)">
+
+    <script>
+        // Stable ID generation
+        function generateId(prefix = 'id') {
+            return prefix + '_' + Math.random().toString(36).substr(2, 9) + Date.now().toString(36);
+        }
+
+        // Project state
+        let project = {
+            version: "1.0",
+            scenarioId: generateId('scenario'),
+            title: "My Scenario",
+            startNodeId: null,
+            nodes: [],
+            edges: [],
+            assets: [
+                {id: "asset_placeholder_video", filename: "placeholder.mp4", mime: "video/mp4"},
+                {id: "asset_intro_video", filename: "intro.mp4", mime: "video/mp4"},
+                {id: "asset_training_video", filename: "training.mp4", mime: "video/mp4"}
+            ]
+        };
+
+        let selectedNode = null;
+        let currentTool = 'select';
+        let isDragging = false;
+        let dragOffset = { x: 0, y: 0 };
+        let connectingFrom = null;
+        let connectingViaOption = null;
+
+        // Initialize with starter nodes
+        window.onload = function() {
+            const startVideo = addVideoNode(100, 100, "Welcome Video", "Welcome to the training scenario");
+            project.startNodeId = startVideo.id;
+            updateStartNodeSelect();
+            updateAssetList();
+            updateDisplay();
+        };
+
+        function addVideoNode(x = 300, y = 200, title = "New Video", content = "360° video content") {
+            const node = {
+                id: generateId('video'),
+                type: 'video',
+                x: x,
+                y: y,
+                title: title,
+                assetId: 'asset_placeholder_video',
+                duration: 30,
+                cuePoints: []
+            };
+            project.nodes.push(node);
+            createNodeElement(node);
+            updateNodeList();
+            updateStartNodeSelect();
+            return node;
+        }
+
+        function addChoiceNode(x = 500, y = 300, title = "Decision Point") {
+            const node = {
+                id: generateId('choice'),
+                type: 'choice',
+                x: x,
+                y: y,
+                title: title,
+                question: "What should happen next?",
+                options: [
+                    {id: generateId('option'), label: "Option 1", spatial: {yaw: -30, pitch: 0}},
+                    {id: generateId('option'), label: "Option 2", spatial: {yaw: 30, pitch: 0}}
+                ]
+            };
+            project.nodes.push(node);
+            createNodeElement(node);
+            updateNodeList();
+            updateStartNodeSelect();
+            return node;
+        }
+
+        function addEndNode(x = 700, y = 400, title = "End") {
+            const node = {
+                id: generateId('end'),
+                type: 'end',
+                x: x,
+                y: y,
+                title: title,
+                outcomeTag: "completed"
+            };
+            project.nodes.push(node);
+            createNodeElement(node);
+            updateNodeList();
+            updateStartNodeSelect();
+            return node;
+        }
+
+        function createNodeElement(node) {
+            const nodeEl = document.createElement('div');
+            nodeEl.className = `flow-node ${node.type}-node`;
+            nodeEl.style.left = node.x + 'px';
+            nodeEl.style.top = node.y + 'px';
+            nodeEl.dataset.nodeId = node.id;
+
+            const icons = { video: '🎥', choice: '❓', end: '🏁' };
+            const icon = icons[node.type];
+
+            let contentHtml = '';
+            if (node.type === 'video') {
+                const asset = project.assets.find(a => a.id === node.assetId);
+                contentHtml = `
+                    <div class="node-content">${asset?.filename || 'No asset'} (${node.duration}s)</div>
+                    <div class="cue-points">
+                        ${node.cuePoints.map(cp => {
+                            const choice = project.nodes.find(n => n.id === cp.choiceNodeId);
+                            const status = cp.choiceNodeId ? 'linked' : 'unlinked';
+                            return `
+                                <div class="cue-point ${status}">
+                                    <span>${cp.tSeconds}s → ${choice?.title || 'Unlinked'}</span>
+                                </div>
+                            `;
+                        }).join('')}
+                    </div>
+                `;
+            } else if (node.type === 'choice') {
+                const connectedOptions = node.options.filter(opt => 
+                    project.edges.some(e => e.viaOptionId === opt.id)
+                );
+                contentHtml = `
+                    <div class="node-content">${node.question}</div>
+                    <div style="font-size: 10px; color: rgba(255,255,255,0.6);">
+                        ${node.options.map(opt => {
+                            const connected = connectedOptions.includes(opt);
+                            const status = connected ? '✅' : '❌';
+                            return `${status} ${opt.label}`;
+                        }).join('<br>')}
+                    </div>
+                `;
+            } else if (node.type === 'end') {
+                contentHtml = `<div class="node-content">Outcome: ${node.outcomeTag || 'completed'}</div>`;
+            }
+
+            // Disable output connections for video nodes (routing is via cues)
+            const outputDisabled = node.type === 'video' ? 'disabled' : '';
+
+            nodeEl.innerHTML = `
+                <div class="node-header">
+                    <div>
+                        <span class="node-icon">${icon}</span>
+                        <span class="node-title">${node.title}</span>
+                    </div>
+                    <div class="node-id">${node.id.substr(0, 8)}...</div>
+                </div>
+                ${contentHtml}
+                <div class="connection-point input"></div>
+                <div class="connection-point output ${outputDisabled}"></div>
+            `;
+
+            nodeEl.addEventListener('mousedown', startDrag);
+            nodeEl.addEventListener('click', selectNode);
+
+            const outputPoint = nodeEl.querySelector('.connection-point.output');
+            const inputPoint = nodeEl.querySelector('.connection-point.input');
+
+            if (!outputDisabled) {
+                outputPoint.addEventListener('click', handleConnectionClick);
+            }
+            inputPoint.addEventListener('click', handleConnectionClick);
+
+            document.getElementById('flowCanvas').appendChild(nodeEl);
+        }
+
+        function startDrag(e) {
+            if (currentTool !== 'select') return;
+
+            e.stopPropagation();
+            isDragging = true;
+            const nodeEl = e.target.closest('.flow-node');
+            const rect = nodeEl.getBoundingClientRect();
+
+            dragOffset.x = e.clientX - rect.left;
+            dragOffset.y = e.clientY - rect.top;
+
+            document.addEventListener('mousemove', dragNode);
+            document.addEventListener('mouseup', stopDrag);
+        }
+
+        function dragNode(e) {
+            if (!isDragging) return;
+
+            const canvas = document.getElementById('flowCanvas');
+            const canvasRect = canvas.getBoundingClientRect();
+
+            const x = Math.max(0, e.clientX - canvasRect.left - dragOffset.x);
+            const y = Math.max(0, e.clientY - canvasRect.top - dragOffset.y);
+
+            const nodeEl = document.querySelector('.flow-node.selected');
+            if (nodeEl) {
+                nodeEl.style.left = x + 'px';
+                nodeEl.style.top = y + 'px';
+
+                const nodeId = nodeEl.dataset.nodeId;
+                const node = project.nodes.find(n => n.id === nodeId);
+                if (node) {
+                    node.x = x;
+                    node.y = y;
+                }
+
+                updateConnections();
+            }
+        }
+
+        function stopDrag() {
+            isDragging = false;
+            document.removeEventListener('mousemove', dragNode);
+            document.removeEventListener('mouseup', stopDrag);
+        }
+
+        function selectNode(e) {
+            e.stopPropagation();
+            const nodeEl = e.target.closest('.flow-node');
+
+            document.querySelectorAll('.flow-node.selected').forEach(el => {
+                el.classList.remove('selected');
+            });
+
+            nodeEl.classList.add('selected');
+            const nodeId = nodeEl.dataset.nodeId;
+            selectedNode = project.nodes.find(n => n.id === nodeId);
+
+            updateNodeProperties();
+            updateNodeList();
+        }
+
+        function handleConnectionClick(e) {
+            e.stopPropagation();
+
+            if (currentTool !== 'connect') return;
+
+            const nodeEl = e.target.closest('.flow-node');
+            const nodeId = nodeEl.dataset.nodeId;
+            const isOutput = e.target.classList.contains('output');
+            const isDisabled = e.target.classList.contains('disabled');
+
+            if (isDisabled) return; // Don't allow connections from video outputs
+
+            if (isOutput && !connectingFrom) {
+                const node = project.nodes.find(n => n.id === nodeId);
+                
+                if (node.type === 'choice') {
+                    // Show option selection for choice nodes
+                    const optionIndex = prompt(`Select option for connection:\n${node.options.map((o, i) => `${i}: ${o.label}`).join('\n')}\n\nEnter option index (0-${node.options.length-1}):`);
+                    
+                    if (optionIndex !== null && optionIndex !== '') {
+                        const idx = parseInt(optionIndex);
+                        if (idx >= 0 && idx < node.options.length) {
+                            // Check if option already has a connection
+                            const existingEdge = project.edges.find(e => e.viaOptionId === node.options[idx].id);
+                            if (existingEdge) {
+                                alert('This option already has a connection. Remove it first.');
+                                return;
+                            }
+                            
+                            connectingFrom = nodeId;
+                            connectingViaOption = node.options[idx].id;
+                            e.target.style.background = '#ff77c6';
+                        }
+                    }
+                } else {
+                    // This shouldn't happen for video nodes due to disabled output
+                    alert('Video nodes cannot have direct edge connections. Use cue points to link to choices.');
+                }
+            } else if (!isOutput && connectingFrom && connectingFrom !== nodeId) {
+                // Validate connection target
+                const targetNode = project.nodes.find(n => n.id === nodeId);
+                if (targetNode) {
+                    createEdge(connectingFrom, nodeId, connectingViaOption);
+                } else {
+                    alert('Invalid connection target.');
+                }
+
+                document.querySelectorAll('.connection-point').forEach(point => {
+                    point.style.background = '#7877c6';
+                });
+                connectingFrom = null;
+                connectingViaOption = null;
+            }
+        }
+
+        function createEdge(fromId, toId, viaOptionId = null) {
+            // Validate edge constraints
+            const fromNode = project.nodes.find(n => n.id === fromId);
+            
+            if (fromNode.type === 'choice' && !viaOptionId) {
+                alert('Edges from choice nodes must specify an option.');
+                return;
+            }
+            
+            if (fromNode.type === 'video') {
+                alert('Video nodes cannot have direct edges. Use cue points to link to choices.');
+                return;
+            }
+
+            const edge = {
+                id: generateId('edge'),
+                fromNodeId: fromId,
+                toNodeId: toId,
+                viaOptionId: viaOptionId
+            };
+            project.edges.push(edge);
+            updateConnections();
+            updateNodeElement(fromNode); // Update choice node display
+        }
+
+        function updateConnections() {
+            document.querySelectorAll('.connection-line, .connection-label').forEach(el => el.remove());
+
+            project.edges.forEach((edge, index) => {
+                const fromEl = document.querySelector(`[data-node-id="${edge.fromNodeId}"]`);
+                const toEl = document.querySelector(`[data-node-id="${edge.toNodeId}"]`);
+
+                if (fromEl && toEl) {
+                    drawConnection(fromEl, toEl, edge, index);
+                }
+            });
+        }
+
+        function drawConnection(fromEl, toEl, edge, index) {
+            const canvas = document.getElementById('flowCanvas');
+
+            const fromRect = fromEl.getBoundingClientRect();
+            const toRect = toEl.getBoundingClientRect();
+            const canvasRect = canvas.getBoundingClientRect();
+
+            const fromX = fromRect.right - canvasRect.left;
+            const fromY = fromRect.top + fromRect.height / 2 - canvasRect.top;
+            const toX = toRect.left - canvasRect.left;
+            const toY = toRect.top + toRect.height / 2 - canvasRect.top;
+
+            const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            svg.style.position = 'absolute';
+            svg.style.top = '0';
+            svg.style.left = '0';
+            svg.style.width = '100%';
+            svg.style.height = '100%';
+            svg.style.pointerEvents = 'none';
+            svg.style.zIndex = '1';
+            svg.classList.add('connection-line');
+
+            const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+
+            const midX = (fromX + toX) / 2;
+            const controlX1 = fromX + (midX - fromX) * 0.5;
+            const controlX2 = toX - (toX - midX) * 0.5;
+
+            const d = `M ${fromX} ${fromY} C ${controlX1} ${fromY}, ${controlX2} ${toY}, ${toX} ${toY}`;
+
+            path.setAttribute('d', d);
+            path.classList.add('connection-path');
+
+            svg.appendChild(path);
+            canvas.appendChild(svg);
+
+            // Add label if edge has option
+            if (edge.viaOptionId) {
+                const fromNode = project.nodes.find(n => n.id === edge.fromNodeId);
+                const option = fromNode.options?.find(o => o.id === edge.viaOptionId);
+                
+                if (option) {
+                    const labelEl = document.createElement('div');
+                    labelEl.className = 'connection-label';
+                    labelEl.textContent = option.label;
+                    labelEl.style.left = (midX - 30) + 'px';
+                    labelEl.style.top = (fromY - 15) + 'px';
+                    canvas.appendChild(labelEl);
+                }
+            }
+        }
+
+        function updateNodeProperties() {
+            const propertiesContainer = document.getElementById('node-properties');
+
+            if (!selectedNode) {
+                propertiesContainer.innerHTML = '<p style="color: rgba(255,255,255,0.5); font-size: 12px;">Select a node to edit properties</p>';
+                return;
+            }
+
+            let html = `<p style="font-size: 10px; color: rgba(255,255,255,0.5);">ID: ${selectedNode.id}</p>`;
+
+            if (selectedNode.type === 'video') {
+                html += `
+                    <label>Video Title:</label>
+                    <input type="text" value="${selectedNode.title}" onchange="updateNodeProperty('title', this.value)">
+                    
+                    <label>Duration (seconds):</label>
+                    <input type="number" value="${selectedNode.duration}" onchange="updateNodeProperty('duration', parseInt(this.value))">
+                    
+                    <label>Asset:</label>
+                    <select onchange="updateNodeProperty('assetId', this.value)">
+                        ${project.assets.map(asset => `
+                            <option value="${asset.id}" ${selectedNode.assetId === asset.id ? 'selected' : ''}>${asset.filename}</option>
+                        `).join('')}
+                    </select>
+                    
+                    <div class="cue-management">
+                        <h4 style="margin: 0 0 10px 0;">Cue Points & Links:</h4>
+                        ${selectedNode.cuePoints.map((cp, i) => {
+                            const choice = project.nodes.find(n => n.id === cp.choiceNodeId);
+                            return `
+                                <div class="cue-item">
+                                    <input type="number" value="${cp.tSeconds}" onchange="updateCuePoint(${i}, 'tSeconds', parseInt(this.value))" style="width: 60px;">
+                                    <select onchange="updateCuePoint(${i}, 'choiceNodeId', this.value)" style="flex: 1; margin: 0 8px;">
+                                        <option value="">Link to choice...</option>
+                                        ${project.nodes.filter(n => n.type === 'choice').map(node => `
+                                            <option value="${node.id}" ${cp.choiceNodeId === node.id ? 'selected' : ''}>${node.title}</option>
+                                        `).join('')}
+                                    </select>
+                                    <button onclick="removeCuePoint(${i})" style="background: #f44336; border: none; color: white; padding: 4px 8px; border-radius: 3px; cursor: pointer;">×</button>
+                                </div>
+                            `;
+                        }).join('')}
+                        
+                        <button class="tool-btn" onclick="addCuePoint()" style="width: 100%; margin-top: 10px;">+ Add Cue Point</button>
+                        <button class="tool-btn" onclick="createChoiceAtCue()" style="width: 100%; margin-top: 5px;">🎯 Quick: Create Choice at Cue</button>
+                    </div>
+                `;
+            } else if (selectedNode.type === 'choice') {
+                html += `
+                    <label>Choice Title:</label>
+                    <input type="text" value="${selectedNode.title}" onchange="updateNodeProperty('title', this.value)">
+                    
+                    <label>Question:</label>
+                    <textarea rows="2" onchange="updateNodeProperty('question', this.value)">${selectedNode.question}</textarea>
+                    
+                    <h4 style="margin: 15px 0 5px 0;">Options:</h4>
+                    ${selectedNode.options.map((option, i) => {
+                        const edge = project.edges.find(e => e.viaOptionId === option.id);
+                        const targetNode = edge ? project.nodes.find(n => n.id === edge.toNodeId) : null;
+                        return `
+                            <div style="margin-bottom: 10px; padding: 8px; background: rgba(255,255,255,0.05); border-radius: 6px;">
+                                <input type="text" value="${option.label}" onchange="updateChoiceOption(${i}, 'label', this.value)" style="margin-bottom: 5px;">
+                                <div class="inline-form">
+                                    <input type="number" value="${option.spatial.yaw}" onchange="updateChoiceOption(${i}, 'yaw', parseFloat(this.value))" placeholder="Yaw">
+                                    <input type="number" value="${option.spatial.pitch}" onchange="updateChoiceOption(${i}, 'pitch', parseFloat(this.value))" placeholder="Pitch">
+                                    <button onclick="removeChoiceOption(${i})" style="background: #f44336; border: none; color: white; padding: 4px 8px; border-radius: 3px;">×</button>
+                                </div>
+                                <div style="font-size: 10px; color: rgba(255,255,255,0.5); margin-top: 4px;">
+                                    ${targetNode ? `→ ${targetNode.title}` : 'Not connected'}
+                                </div>
+                            </div>
+                        `;
+                    }).join('')}
+                    
+                    <button class="tool-btn" onclick="addChoiceOption()" style="width: 100%; margin-top: 10px;">+ Add Option</button>
+                `;
+            } else if (selectedNode.type === 'end') {
+                html += `
+                    <label>End Title:</label>
+                    <input type="text" value="${selectedNode.title}" onchange="updateNodeProperty('title', this.value)">
+                    
+                    <label>Outcome Tag:</label>
+                    <input type="text" value="${selectedNode.outcomeTag || ''}" onchange="updateNodeProperty('outcomeTag', this.value)">
+                `;
+            }
+
+            propertiesContainer.innerHTML = html;
+        }
+
+        function updateNodeProperty(property, value) {
+            if (selectedNode) {
+                selectedNode[property] = value;
+                updateNodeElement(selectedNode);
+                updateNodeList();
+            }
+        }
+
+        function addCuePoint() {
+            if (selectedNode && selectedNode.type === 'video') {
+                const cuePoint = {
+                    id: generateId('cue'),
+                    tSeconds: 10,
+                    choiceNodeId: null
+                };
+                selectedNode.cuePoints.push(cuePoint);
+                updateNodeProperties();
+                updateNodeElement(selectedNode);
+            }
+        }
+
+        function removeCuePoint(index) {
+            if (selectedNode && selectedNode.type === 'video') {
+                selectedNode.cuePoints.splice(index, 1);
+                updateNodeProperties();
+                updateNodeElement(selectedNode);
+            }
+        }
+
+        function updateCuePoint(index, property, value) {
+            if (selectedNode && selectedNode.type === 'video' && selectedNode.cuePoints[index]) {
+                selectedNode.cuePoints[index][property] = value || null;
+                updateNodeElement(selectedNode);
+                if (property === 'choiceNodeId') {
+                    updateNodeProperties(); // Refresh to show updated link status
+                }
+            }
+        }
+
+        function createChoiceAtCue() {
+            if (selectedNode && selectedNode.type === 'video') {
+                // Create choice node positioned to the right
+                const choice = addChoiceNode(selectedNode.x + 300, selectedNode.y, "New Choice");
+                
+                // Add a cue point linked to this choice
+                const cuePoint = {
+                    id: generateId('cue'),
+                    tSeconds: Math.min(15, selectedNode.duration - 5),
+                    choiceNodeId: choice.id
+                };
+                selectedNode.cuePoints.push(cuePoint);
+                
+                updateNodeElement(selectedNode);
+                updateNodeProperties();
+                updateDisplay();
+                
+                alert(`Created choice "${choice.title}" and linked it to a cue point at ${cuePoint.tSeconds}s`);
+            }
+        }
+
+        function updateChoiceOption(index, property, value) {
+            if (selectedNode && selectedNode.options && selectedNode.options[index]) {
+                if (property === 'yaw' || property === 'pitch') {
+                    selectedNode.options[index].spatial[property] = value;
+                } else {
+                    selectedNode.options[index][property] = value;
+                }
+                updateNodeElement(selectedNode);
+                updateConnections(); // Update connection labels
+            }
+        }
+
+        function addChoiceOption() {
+            if (selectedNode && selectedNode.options) {
+                const option = {
+                    id: generateId('option'),
+                    label: "New Option",
+                    spatial: {yaw: 0, pitch: 0}
+                };
+                selectedNode.options.push(option);
+                updateNodeProperties();
+                updateNodeElement(selectedNode);
+            }
+        }
+
+        function removeChoiceOption(index) {
+            if (selectedNode && selectedNode.options) {
+                // Remove associated edges first
+                const optionId = selectedNode.options[index].id;
+                project.edges = project.edges.filter(edge => edge.viaOptionId !== optionId);
+                
+                selectedNode.options.splice(index, 1);
+                updateNodeProperties();
+                updateNodeElement(selectedNode);
+                updateConnections();
+            }
+        }
+
+        function addAsset() {
+            const filename = prompt('Enter asset filename (e.g., "my_video.mp4"):');
+            if (filename) {
+                const asset = {
+                    id: generateId('asset'),
+                    filename: filename,
+                    mime: filename.endsWith('.mp4') ? 'video/mp4' : 'video/mp4'
+                };
+                project.assets.push(asset);
+                updateAssetList();
+                updateNodeProperties(); // Refresh if video node is selected
+            }
+        }
+
+        function updateAssetList() {
+            const container = document.getElementById('asset-list');
+            container.innerHTML = project.assets.map(asset => `
+                <div style="font-size: 11px; padding: 4px; background: rgba(255,255,255,0.05); border-radius: 3px; margin: 2px 0;">
+                    ${asset.filename}
+                </div>
+            `).join('');
+        }
+
+        function updateNodeElement(node) {
+            const nodeEl = document.querySelector(`[data-node-id="${node.id}"]`);
+            if (nodeEl) {
+                // Remove and recreate to update content
+                const canvas = document.getElementById('flowCanvas');
+                canvas.removeChild(nodeEl);
+                createNodeElement(node);
+                
+                if (selectedNode && selectedNode.id === node.id) {
+                    document.querySelector(`[data-node-id="${node.id}"]`).classList.add('selected');
+                }
+                
+                updateConnections();
+            }
+        }
+
+        function updateNodeList() {
+            const listContainer = document.getElementById('node-list');
+
+            const html = project.nodes.map(node => `
+                <div class="node-list-item ${selectedNode && selectedNode.id === node.id ? 'selected' : ''}" 
+                     onclick="selectNodeById('${node.id}')">
+                    ${node.type === 'video' ? '🎥' : node.type === 'choice' ? '❓' : '🏁'} ${node.title}
+                    <div style="font-size: 10px; color: rgba(255,255,255,0.5);">${node.id.substr(0, 12)}...</div>
+                </div>
+            `).join('');
+
+            listContainer.innerHTML = html;
+        }
+
+        function selectNodeById(nodeId) {
+            const nodeEl = document.querySelector(`[data-node-id="${nodeId}"]`);
+            if (nodeEl) {
+                nodeEl.click();
+            }
+        }
+
+        function updateStartNodeSelect() {
+            const select = document.getElementById('start-node-select');
+
+            select.innerHTML = '<option value="">Select start node...</option>' +
+                project.nodes.map(node => `
+                    <option value="${node.id}" ${project.startNodeId === node.id ? 'selected' : ''}>${node.title}</option>
+                `).join('');
+        }
+
+        function updateStartNode(nodeId) {
+            project.startNodeId = nodeId || null;
+        }
+
+        function updateProjectTitle(title) {
+            project.title = title;
+        }
+
+        function updateDisplay() {
+            updateConnections();
+            updateNodeList();
+            updateStartNodeSelect();
+            updateAssetList();
+        }
+
+        // Enhanced validation system
+        function validateProject() {
+            const errors = [];
+
+            // Rule 1: Exactly one startNodeId
+            if (!project.startNodeId) {
+                errors.push({
+                    type: 'missing_start',
+                    message: 'No start node specified',
+                    nodeId: null,
+                    action: 'Set a start node in Project Settings'
+                });
+            } else if (!project.nodes.find(n => n.id === project.startNodeId)) {
+                errors.push({
+                    type: 'invalid_start',
+                    message: 'Start node does not exist',
+                    nodeId: project.startNodeId,
+                    action: 'Select a valid start node'
+                });
+            }
+
+            // Rule 2: No unreachable nodes from startNodeId
+            if (project.startNodeId) {
+                const reachable = new Set();
+                const queue = [project.startNodeId];
+                
+                while (queue.length > 0) {
+                    const currentId = queue.shift();
+                    if (reachable.has(currentId)) continue;
+                    
+                    reachable.add(currentId);
+                    
+                    // Follow both edges and cue→choice transitions
+                    const outgoingEdges = project.edges.filter(e => e.fromNodeId === currentId);
+                    outgoingEdges.forEach(edge => {
+                        if (!reachable.has(edge.toNodeId)) {
+                            queue.push(edge.toNodeId);
+                        }
+                    });
+
+                    // Follow cue points from video nodes
+                    const currentNode = project.nodes.find(n => n.id === currentId);
+                    if (currentNode?.type === 'video') {
+                        currentNode.cuePoints.forEach(cue => {
+                            if (cue.choiceNodeId && !reachable.has(cue.choiceNodeId)) {
+                                queue.push(cue.choiceNodeId);
+                            }
+                        });
+                    }
+                }
+
+                project.nodes.forEach(node => {
+                    if (!reachable.has(node.id)) {
+                        errors.push({
+                            type: 'unreachable_node',
+                            message: `Node "${node.title}" is unreachable from start`,
+                            nodeId: node.id,
+                            action: `Connect "${node.title}" to the flow`
+                        });
+                    }
+                });
+            }
+
+            // Rule 3: Fixed dead-end logic - Videos are non-dead-end if they have ≥1 linked cue point
+            project.nodes.forEach(node => {
+                if (node.type === 'video') {
+                    const hasLinkedCues = node.cuePoints.some(cue => cue.choiceNodeId);
+                    if (!hasLinkedCues) {
+                        errors.push({
+                            type: 'video_no_cues',
+                            message: `Video "${node.title}" has no linked cue points`,
+                            nodeId: node.id,
+                            action: `Add and link cue points in "${node.title}"`
+                        });
+                    }
+                } else if (node.type === 'choice') {
+                    const hasOutgoing = project.edges.some(e => e.fromNodeId === node.id);
+                    if (!hasOutgoing) {
+                        errors.push({
+                            type: 'choice_no_connections',
+                            message: `Choice "${node.title}" has no outgoing connections`,
+                            nodeId: node.id,
+                            action: `Connect options from "${node.title}"`
+                        });
+                    }
+                }
+                // End nodes don't need outgoing connections
+            });
+
+            // Rule 4: Every choice.options[*] has exactly one outgoing edge
+            project.nodes.filter(n => n.type === 'choice').forEach(node => {
+                node.options.forEach(option => {
+                    const edges = project.edges.filter(e => e.viaOptionId === option.id);
+                    if (edges.length === 0) {
+                        errors.push({
+                            type: 'unconnected_option',
+                            message: `Option "${option.label}" in "${node.title}" has no connection`,
+                            nodeId: node.id,
+                            action: `Connect option "${option.label}" to a destination`
+                        });
+                    } else if (edges.length > 1) {
+                        errors.push({
+                            type: 'multiple_option_connections',
+                            message: `Option "${option.label}" in "${node.title}" has multiple connections`,
+                            nodeId: node.id,
+                            action: `Remove extra connections from option "${option.label}"`
+                        });
+                    }
+                });
+            });
+
+            // Rule 5: Every video.cuePoints[*].tSeconds <= video.duration
+            project.nodes.filter(n => n.type === 'video').forEach(node => {
+                node.cuePoints.forEach(cue => {
+                    if (cue.tSeconds > node.duration) {
+                        errors.push({
+                            type: 'invalid_cue_time',
+                            message: `Cue point at ${cue.tSeconds}s exceeds video duration (${node.duration}s) in "${node.title}"`,
+                            nodeId: node.id,
+                            action: `Adjust cue point time or video duration in "${node.title}"`
+                        });
+                    }
+                });
+            });
+
+            // Rule 6: Every cue point must reference an existing choice node
+            project.nodes.filter(n => n.type === 'video').forEach(node => {
+                node.cuePoints.forEach((cue, index) => {
+                    if (!cue.choiceNodeId) {
+                        errors.push({
+                            type: 'unlinked_cue',
+                            message: `Cue point at ${cue.tSeconds}s in "${node.title}" is not linked to a choice`,
+                            nodeId: node.id,
+                            action: `Link cue point to a choice node in "${node.title}"`
+                        });
+                    } else {
+                        const choiceExists = project.nodes.some(n => n.id === cue.choiceNodeId && n.type === 'choice');
+                        if (!choiceExists) {
+                            errors.push({
+                                type: 'invalid_choice_link',
+                                message: `Cue point in "${node.title}" links to non-existent choice`,
+                                nodeId: node.id,
+                                action: `Fix choice link in "${node.title}"`
+                            });
+                        }
+                    }
+                });
+            });
+
+            // Rule 7: Every video.assetId exists in assets[]
+            project.nodes.filter(n => n.type === 'video').forEach(node => {
+                const assetExists = project.assets.some(a => a.id === node.assetId);
+                if (!assetExists) {
+                    errors.push({
+                        type: 'missing_asset',
+                        message: `Asset "${node.assetId}" not found for video "${node.title}"`,
+                        nodeId: node.id,
+                        action: `Assign a valid asset to "${node.title}"`
+                    });
+                }
+            });
+
+            return errors;
+        }
+
+        function showValidationErrors(errors) {
+            const modal = document.getElementById('validationModal');
+            const errorsContainer = document.getElementById('validation-errors');
+
+            const html = errors.map(error => `
+                <div class="validation-error">
+                    <strong>${error.message}</strong>
+                    <div class="error-actions">
+                        <em>${error.action}</em>
+                        ${error.nodeId ? `<button class="tool-btn" onclick="goToNode('${error.nodeId}'); closeValidationModal();" style="margin-left: 10px;">Go to Node</button>` : ''}
+                    </div>
+                </div>
+            `).join('');
+
+            errorsContainer.innerHTML = html;
+            modal.style.display = 'flex';
+        }
+
+        function closeValidationModal() {
+            document.getElementById('validationModal').style.display = 'none';
+        }
+
+        function goToNode(nodeId) {
+            selectNodeById(nodeId);
+            
+            // Center the node in view
+            const nodeEl = document.querySelector(`[data-node-id="${nodeId}"]`);
+            if (nodeEl) {
+                nodeEl.scrollIntoView({behavior: 'smooth', block: 'center', inline: 'center'});
+            }
+        }
+
+        // Save/Load functionality for ID persistence
+        function saveProject() {
+            const projectData = JSON.stringify(project, null, 2);
+            const blob = new Blob([projectData], {type: 'application/json'});
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = `${project.title.replace(/[^a-zA-Z0-9]/g, '_')}.flow`;
+            link.click();
+            
+            // Also save to localStorage as backup
+            localStorage.setItem('scenario_project', projectData);
+            alert('Project saved! IDs will be preserved across sessions.');
+        }
+
+        function loadProject() {
+            document.getElementById('project-loader').click();
+        }
+
+        function handleProjectLoad(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                try {
+                    const loadedProject = JSON.parse(e.target.result);
+                    
+                    // Validate loaded project structure
+                    if (!loadedProject.nodes || !loadedProject.edges || !loadedProject.assets) {
+                        throw new Error('Invalid project file format');
+                    }
+
+                    // Clear current canvas
+                    document.querySelectorAll('.flow-node').forEach(el => el.remove());
+                    
+                    // Load project
+                    project = loadedProject;
+                    
+                    // Recreate nodes
+                    project.nodes.forEach(node => createNodeElement(node));
+                    
+                    // Update UI
+                    document.getElementById('project-title').value = project.title;
+                    selectedNode = null;
+                    updateDisplay();
+                    updateNodeProperties();
+                    
+                    alert(`Project "${project.title}" loaded successfully! All IDs preserved.`);
+                    
+                } catch (error) {
+                    alert('Error loading project: ' + error.message);
+                }
+            };
+            reader.readAsText(file);
+        }
+
+        // Auto-load from localStorage on startup if available
+        window.addEventListener('load', function() {
+            const saved = localStorage.getItem('scenario_project');
+            if (saved && confirm('Load saved project from previous session?')) {
+                try {
+                    const loadedProject = JSON.parse(saved);
+                    
+                    // Clear current canvas
+                    document.querySelectorAll('.flow-node').forEach(el => el.remove());
+                    
+                    // Load project
+                    project = loadedProject;
+                    
+                    // Recreate nodes
+                    project.nodes.forEach(node => createNodeElement(node));
+                    
+                    // Update UI
+                    document.getElementById('project-title').value = project.title;
+                    selectedNode = null;
+                    updateDisplay();
+                    updateNodeProperties();
+                    
+                } catch (error) {
+                    console.error('Error loading saved project:', error);
+                }
+            }
+        });
+
+        // Export functionality
+        async function validateAndExport() {
+            const errors = validateProject();
+            
+            if (errors.length > 0) {
+                showValidationErrors(errors);
+                return;
+            }
+
+            await exportProjectZip();
+        }
+
+        async function exportProjectZip() {
+            const zip = new JSZip();
+
+            // Add manifest.json
+            zip.file('manifest.json', JSON.stringify(project, null, 2));
+
+            // Add placeholder assets
+            const assetsFolder = zip.folder('assets');
+            project.assets.forEach(asset => {
+                // Create placeholder content for demo
+                const placeholderContent = `Placeholder content for ${asset.filename}`;
+                assetsFolder.file(asset.filename, placeholderContent);
+            });
+
+            // Add thumbnails folder (optional)
+            const thumbnailsFolder = zip.folder('thumbnails');
+            project.nodes.forEach(node => {
+                const placeholderThumbnail = `Thumbnail for node ${node.id}`;
+                thumbnailsFolder.file(`${node.id}.jpg`, placeholderThumbnail);
+            });
+
+            // Generate and download ZIP
+            const zipBlob = await zip.generateAsync({type: 'blob'});
+            const url = URL.createObjectURL(zipBlob);
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = `${project.title.replace(/[^a-zA-Z0-9]/g, '_')}_scenario.zip`;
+            link.click();
+
+            alert('✅ Scenario exported successfully! ZIP contains manifest.json with stable IDs and placeholder assets.');
+        }
+
+        function debugProject() {
+            console.log('Project State:', project);
+            
+            const summary = {
+                nodes: project.nodes.length,
+                edges: project.edges.length,
+                assets: project.assets.length,
+                startNode: project.startNodeId,
+                validation: validateProject()
+            };
+            
+            console.log('Summary:', summary);
+            alert(`Debug Info logged to console.\nNodes: ${summary.nodes}, Edges: ${summary.edges}, Errors: ${summary.validation.length}`);
+        }
+
+        // Tool switching
+        document.querySelectorAll('[data-tool]').forEach(btn => {
+            btn.addEventListener('click', function() {
+                document.querySelectorAll('[data-tool]').forEach(b => b.classList.remove('active'));
+                this.classList.add('active');
+                currentTool = this.dataset.tool;
+
+                if (currentTool !== 'connect') {
+                    connectingFrom = null;
+                    connectingViaOption = null;
+                    document.querySelectorAll('.connection-point').forEach(point => {
+                        point.style.background = '#7877c6';
+                    });
+                }
+            });
+        });
+
+        // Canvas click handling
+        document.getElementById('flowCanvas').addEventListener('click', function(e) {
+            if (e.target === this) {
+                document.querySelectorAll('.flow-node.selected').forEach(el => {
+                    el.classList.remove('selected');
+                });
+                selectedNode = null;
+                updateNodeProperties();
+                updateNodeList();
+            }
+        });
+
+        function toggleAddMenu() {
+            const menu = document.getElementById('addMenu');
+            menu.style.display = menu.style.display === 'block' ? 'none' : 'block';
+        }
+
+        function hideAddMenu() {
+            document.getElementById('addMenu').style.display = 'none';
+        }
+
+        // Auto-validate on changes
+        setInterval(() => {
+            const errors = validateProject();
+            const exportBtn = document.getElementById('export-btn');
+            
+            if (errors.length > 0) {
+                exportBtn.disabled = true;
+                exportBtn.textContent = `❌ Export (${errors.length} errors)`;
+            } else {
+                exportBtn.disabled = false;
+                exportBtn.textContent = '📦 Export ZIP';
+            }
+        }, 1000);
+    </script>
+</body>
+</html>
